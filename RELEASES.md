@@ -1,5 +1,19 @@
 # lumiMUX Release Notes
 
+## v26.11.1 -- 2026-11-28
+
+### Attaching to an empty session no longer prints terminal replies
+
+v26.11.0 restored the terminal cleanly on a failed `lumi attach`, but the
+client had already asked the terminal for its colors and cell size during
+startup. The terminal answers those on standard input, which only the
+running client drains. A no-server attach exits before that happens, so the
+replies landed on the shell's command line as stray escape sequences. The
+client now sends those queries only after it finds a session to attach to,
+so a failed attach asks nothing and leaves nothing behind.
+
+---
+
 ## v26.11.0 -- 2026-11-24
 
 ### Attaching to an empty session leaves the terminal clean

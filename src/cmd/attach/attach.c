@@ -9265,11 +9265,15 @@ cmd_attach_main(int argc, char **argv)
 	if (client_mode != CLIENT_MODE_MINIMAL)
 		enable_mouse();
 	emit_mode(2004, 1);
-	term_colors_query();
-	term_cell_px_query();
 	tio_flush(STDOUT_FILENO);
 	/* terminal is now in raw/application mode; from here every exit
-	 * must restore it, which attach_cleanup does when this is set. */
+	 * must restore it, which attach_cleanup does when this is set.
+	 * the color and cell-size queries are deliberately not sent yet:
+	 * the terminal answers them on stdin, and only the event loop
+	 * drains that.  a no-server exit never starts the loop, so asking
+	 * here would leave the replies to land on the shell prompt after
+	 * we are gone.  they go out below, once we are committed to
+	 * attaching. */
 	term_setup_done = 1;
 
 	loop = iox_loop_new();
@@ -9314,6 +9318,14 @@ cmd_attach_main(int argc, char **argv)
 			log_err("no servers in session '%s'", name);
 			return 1;
 		}
+
+		/* committed to attaching: now ask the terminal for its
+		 * colors and cell size.  the event loop (started below)
+		 * reads the replies off stdin and forwards the colors to
+		 * the mservers. */
+		term_colors_query();
+		term_cell_px_query();
+		tio_flush(STDOUT_FILENO);
 
 		/* set initial focus to the session's recorded foreground
 		 * window; remote sessions have no local state, so fall back
