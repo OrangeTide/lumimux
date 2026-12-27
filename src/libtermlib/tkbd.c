@@ -694,6 +694,13 @@ static int parse_mouse_seq(struct tkbd_seq *seq, const char *buf, int len)
 		seq->type = TKBD_MOUSE; // TBKB_KEY by default
 		if ((b & 32) != 0)
 			seq->mod |= TKBD_MOD_MOTION;
+		// keyboard modifiers held during the event (bits 4/8/16)
+		if ((b & 4) != 0)
+			seq->mod |= TKBD_MOD_SHIFT;
+		if ((b & 8) != 0)
+			seq->mod |= TKBD_MOD_ALT;
+		if ((b & 16) != 0)
+			seq->mod |= TKBD_MOD_CTRL;
 
 		// the coord is 1,1 for upper left. some terminals report 0
 		// when the pointer is past an edge; clamp so the 1-based to
@@ -772,6 +779,13 @@ static int parse_mouse_seq(struct tkbd_seq *seq, const char *buf, int len)
 		seq->type = TKBD_MOUSE; // TKBD_KEY by default
 		if ((n1&32) != 0)
 			seq->mod |= TKBD_MOD_MOTION;
+		// keyboard modifiers held during the event (bits 4/8/16)
+		if ((n1 & 4) != 0)
+			seq->mod |= TKBD_MOD_SHIFT;
+		if ((n1 & 8) != 0)
+			seq->mod |= TKBD_MOD_ALT;
+		if ((n1 & 16) != 0)
+			seq->mod |= TKBD_MOD_CTRL;
 
 		// 1-based coords; some terminals report 0 when the pointer
 		// is past an edge. clamp so the conversion to 0-based never

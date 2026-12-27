@@ -972,4 +972,17 @@ vt_state_dump(struct vt_state *st, vt_dump_fn emit, void *ctx)
 		if (esc_len > 0)
 			emit(ctx, esc, (size_t)esc_len);
 	}
+
+	/*
+	 * bracketed-paste mode (DECSET 2004).  Another non-visual input mode,
+	 * like the keyboard flags above: a client that attaches after the
+	 * child turned it on would otherwise hold the mode off and strip the
+	 * \033[200~/\033[201~ markers from a paste the child asked to receive
+	 * bracketed.  Emit the current value either way so the replay leaves
+	 * the client VT holding the authoritative state.
+	 */
+	if (st->modes & VT_MODE_BRACKETPASTE)
+		emit(ctx, "\033[?2004h", 8);
+	else
+		emit(ctx, "\033[?2004l", 8);
 }

@@ -180,6 +180,7 @@ static struct wm *wmgr;			/* turbo layout, NULL when not turbo */
 static int tile_need_full;		/* next render should be full redraw */
 static int resize_mode;			/* 1 = hjkl resize mode active */
 static int altscreen_scrollback;	/* capture alt-screen into scrollback */
+static int mouse_alt_passthru;		/* Alt+mouse forwards to the app */
 static int scrollback_mode;		/* 1 = viewing scrollback buffer */
 static int scrollback_offset;		/* lines scrolled back (0 = live) */
 static uint32_t scrollback_win_id;	/* window we entered scrollback on */
@@ -636,6 +637,7 @@ struct client_window {
 	int		dead;		/* child process has exited */
 	int		scroll_lock;	/* output frozen */
 	int		input_lock;	/* keystrokes discarded */
+	int		mouse_passthru;	/* forward all mouse events to the app */
 	struct win_layout layout;	/* current mode's placement */
 	struct win_layout prev_layout;	/* saved from previous mode */
 	char		title_override[128];	/* :title override, "" = none */
@@ -1717,6 +1719,7 @@ cwin_add_sized(uint32_t id, int rows, int cols)
 	cw->dead = 0;
 	cw->scroll_lock = 0;
 	cw->input_lock = 0;
+	cw->mouse_passthru = 0;
 	cw->gfx = NULL;		/* no recorded graphics yet (reused slot) */
 	cw->gfx_n = 0;
 	cw->gfx_cap = 0;
@@ -3860,11 +3863,12 @@ mconn_sync_winlist(void)
 			mconns[i].title[len] = '\0';
 		}
 		free(title);
-		snprintf(label, sizeof(label), "%s%s%s%s",
+		snprintf(label, sizeof(label), "%s%s%s%s%s",
 		    mconns[i].title,
 		    (cw && cw->dead) ? " [dead]" : "",
 		    (cw && cw->scroll_lock) ? " [scroll-lock]" : "",
-		    (cw && cw->input_lock) ? " [input-lock]" : "");
+		    (cw && cw->input_lock) ? " [input-lock]" : "",
+		    (cw && cw->mouse_passthru) ? " [mouse-pass]" : "");
 		win_list_add((uint32_t)(mconns[i].num < 0 ? 0 : mconns[i].num),
 		    (uint32_t)mconns[i].pid, label,
 		    watching && (uint32_t)mconns[i].pid == watched_id);
@@ -4648,6 +4652,20 @@ dispatch_action(struct iox_loop *loop, enum keys_action action)
 			need_taskbar = 1;
 		}
 		break;
+	case KEYS_ACTION_MOUSE_PASSTHRU:
+		{
+			struct client_window *cw;
+
+			cw = cwin_focused();
+			if (!cw || cw->dead)
+				break;
+			cw->mouse_passthru = !cw->mouse_passthru;
+			notice_show(cw->mouse_passthru ?
+			    "mouse passthrough on" : "mouse passthrough off");
+			need_render = 1;
+			need_taskbar = 1;
+		}
+		break;
 	case KEYS_ACTION_SESSION_LIST:
 		if (client_mode != CLIENT_MODE_MINIMAL)
 			session_picker_show();
@@ -4749,6 +4767,104 @@ sel_forward_press(void)
 	if (sel_press_seq.len > 0 && mc && focused_wants_mouse())
 		mconn_ipc_send(mc, IPC_MSG_INPUT,
 		    sel_press_seq.data, (uint32_t)sel_press_seq.len);
+}
+
+/* Mouse passthrough forwards a mouse event straight to the focused app,
+ * bypassing selection, scrollback, and window management, so a drag can
+ * reach the app (e.g. a nested lumi). There are two ways in:
+ *
+ *   - the per-window mouse_passthru toggle (Ctrl-A M), which is sticky and
+ *     can be enabled at each layer to reach a lumi nested several deep;
+ *   - holding Alt, a transient per-event override, enabled only when the
+ *     attach.mouse-passthru-alt config option is set.
+ *
+ * The Alt override forwards with the Alt button bit stripped, so the app
+ * sees a plain event. MOUSE_ALT_SGR_BIT is the raw mouse-protocol button
+ * bit (meta/alt) that carries TKBD_MOD_ALT in the report. */
+#define MOUSE_ALT_SGR_BIT	8
+
+/* Forward a mouse report to the child with the given raw button bit
+ * cleared, so the app sees an unmodified event. Handles X10 (ESC [ M ...)
+ * and SGR 1006 (ESC [ < ...) reports; any other encoding is forwarded
+ * unchanged. */
+static void
+mconn_send_mouse_stripped(struct mconn *mc, const struct tkbd_seq *seq,
+    int strip_bit)
+{
+	const char *d = seq->data;
+	size_t n = seq->len;
+	char buf[TKBD_SEQ_MAX * 2];
+
+	if (n < 3 || d[0] != '\033' || d[1] != '[') {
+		mconn_ipc_send(mc, IPC_MSG_INPUT, d, (uint32_t)n);
+		return;
+	}
+
+	if (d[2] == 'M' && n >= 6) {
+		/* X10: ESC [ M Cb Cx Cy, where Cb = button + 32 */
+		int cb = (unsigned char)d[3] - 32;
+
+		if (n > sizeof(buf)) {
+			mconn_ipc_send(mc, IPC_MSG_INPUT, d, (uint32_t)n);
+			return;
+		}
+		memcpy(buf, d, n);
+		buf[3] = (char)((cb & ~strip_bit) + 32);
+		mconn_ipc_send(mc, IPC_MSG_INPUT, buf, (uint32_t)n);
+		return;
+	}
+
+	if (d[2] == '<') {
+		/* SGR 1006: ESC [ < Cb ; Cx ; Cy (M|m) */
+		const char *semi = memchr(d, ';', n);
+		int cb, wn;
+
+		if (!semi) {
+			mconn_ipc_send(mc, IPC_MSG_INPUT, d, (uint32_t)n);
+			return;
+		}
+		cb = (int)strtol(d + 3, NULL, 10) & ~strip_bit;
+		wn = snprintf(buf, sizeof(buf), "\033[<%d%.*s", cb,
+		    (int)(n - (size_t)(semi - d)), semi);
+		if (wn <= 0 || (size_t)wn > sizeof(buf)) {
+			mconn_ipc_send(mc, IPC_MSG_INPUT, d, (uint32_t)n);
+			return;
+		}
+		mconn_ipc_send(mc, IPC_MSG_INPUT, buf, (uint32_t)wn);
+		return;
+	}
+
+	/* urxvt 1015 or anything else: forward unchanged */
+	mconn_ipc_send(mc, IPC_MSG_INPUT, d, (uint32_t)n);
+}
+
+/* When passthrough applies to this event, forward it to the focused app
+ * and return 1; otherwise return 0 and let normal handling run. The caller
+ * must have ruled out overlays. A sticky mouse_passthru window forwards the
+ * event raw; Alt forwards it with the Alt bit stripped. Both require the
+ * app to have requested mouse tracking, so a report is never sent to an
+ * app that did not ask for one. */
+static int
+mouse_try_passthrough(const struct tkbd_seq *seq)
+{
+	struct client_window *cw = cwin_focused();
+	struct mconn *mc;
+
+	if (!cw || !focused_wants_mouse())
+		return 0;
+	if (!cw->mouse_passthru &&
+	    !(mouse_alt_passthru && (seq->mod & TKBD_MOD_ALT)))
+		return 0;
+
+	mc = mconn_focused();
+	if (seq->len > 0 && mc) {
+		if (cw->mouse_passthru)
+			mconn_ipc_send(mc, IPC_MSG_INPUT,
+			    seq->data, (uint32_t)seq->len);
+		else
+			mconn_send_mouse_stripped(mc, seq, MOUSE_ALT_SGR_BIT);
+	}
+	return 1;
 }
 
 static int
@@ -5278,6 +5394,13 @@ handle_mouse(struct iox_loop *loop, const struct tkbd_seq *seq)
 {
 	int row, col;
 
+	/* Forward the event straight to a focused app that wants the mouse,
+	 * bypassing selection, scrollback, and window management, so a drag
+	 * can reach the app (e.g. a nested lumi). Applies when the window's
+	 * mouse_passthru toggle is on or Alt is held. */
+	if (!overlay_visible && mouse_try_passthrough(seq))
+		return;
+
 	if (client_mode == CLIENT_MODE_TURBO && !overlay_visible) {
 		handle_mouse_turbo(loop, seq);
 		return;
@@ -5645,7 +5768,15 @@ stdin_osc_extract(void)
 	return 0;
 }
 
+/* An outer-terminal bracketed paste in progress.  The target window and the
+ * decision to bracket are pinned when the paste begins and held for its whole
+ * length, so a focus change between the begin, the body and the end marker
+ * cannot split the paste across windows or leave a child's reader stuck
+ * mid-paste.  paste_pid is the pinned window (0 when idle); paste_bracketed
+ * records whether we opened with \033[200~ and so owe a closing \033[201~. */
 static int in_paste;
+static pid_t paste_pid;
+static int paste_bracketed;
 
 /* A lone trailing ESC in the input buffer is ambiguous: it is either the
  * ESC key, or the split start of an escape/mouse sequence whose remainder
@@ -5657,11 +5788,21 @@ static int in_paste;
 static int esc_hold_timer_id = -1;
 
 /* end any in-progress bracketed paste without requiring a PASTE_END
- * marker from the outer terminal.  see sel_clear_on_focus_change(). */
+ * marker from the outer terminal.  see sel_clear_on_focus_change().  If we
+ * had opened a bracket, close it on the same window first so the child's
+ * reader is not left accumulating a paste that never ends. */
 static void
 paste_cancel(void)
 {
+	if (in_paste && paste_bracketed && paste_pid) {
+		struct mconn *mc = mconn_find_by_pid(paste_pid);
+
+		if (mc)
+			mconn_ipc_send(mc, IPC_MSG_INPUT, "\033[201~", 6);
+	}
 	in_paste = 0;
+	paste_pid = 0;
+	paste_bracketed = 0;
 }
 
 static void
@@ -5684,30 +5825,36 @@ dispatch_input(struct iox_loop *loop, const struct tkbd_seq *seq)
 	 * while inside a paste, bypass the prefix key machine and forward
 	 * content directly to the child PTY. */
 	if (seq->key == TKBD_KEY_PASTE_BEGIN) {
-		in_paste = 1;
-		if (focused_wants_bracketed_paste()) {
-			struct mconn *mc = mconn_focused();
+		struct mconn *mc = mconn_focused();
 
-			if (mc)
-				mconn_ipc_send(mc, IPC_MSG_INPUT,
-				    "\033[200~", 6);
-		}
+		/* pin the target and the bracket decision for the whole paste */
+		in_paste = 1;
+		paste_pid = mc ? mc->pid : 0;
+		paste_bracketed = focused_wants_bracketed_paste();
+		if (mc && paste_bracketed)
+			mconn_ipc_send(mc, IPC_MSG_INPUT, "\033[200~", 6);
 		return;
 	}
 	if (seq->key == TKBD_KEY_PASTE_END) {
-		paste_cancel();
-		if (focused_wants_bracketed_paste()) {
-			struct mconn *mc = mconn_focused();
+		/* close only a bracket we opened, on the window we opened it
+		 * on, so the markers stay balanced even if focus moved */
+		if (in_paste && paste_bracketed && paste_pid) {
+			struct mconn *mc = mconn_find_by_pid(paste_pid);
 
 			if (mc)
 				mconn_ipc_send(mc, IPC_MSG_INPUT,
 				    "\033[201~", 6);
 		}
+		in_paste = 0;
+		paste_pid = 0;
+		paste_bracketed = 0;
 		return;
 	}
 	if (in_paste) {
-		if (seq->len > 0) {
-			struct mconn *mc = mconn_focused();
+		/* body goes to the pinned window, never the currently focused
+		 * one, so a focus change mid-paste cannot divert it */
+		if (seq->len > 0 && paste_pid) {
+			struct mconn *mc = mconn_find_by_pid(paste_pid);
 
 			if (mc)
 				mconn_ipc_send(mc, IPC_MSG_INPUT,
@@ -9191,6 +9338,14 @@ cmd_attach_main(int argc, char **argv)
 			    strcmp(val, "yes") == 0 ||
 			    strcmp(val, "1") == 0))
 				altscreen_scrollback = 1;
+
+			/* hold Alt to forward one mouse event to the app;
+			 * off by default to leave Alt+click for selection */
+			val = cfg_get(cfg, "attach.mouse-passthru-alt");
+			if (val && (strcmp(val, "true") == 0 ||
+			    strcmp(val, "yes") == 0 ||
+			    strcmp(val, "1") == 0))
+				mouse_alt_passthru = 1;
 
 			/* whether a redraw re-places kitty images the host holds
 			 * or transmits them all again */

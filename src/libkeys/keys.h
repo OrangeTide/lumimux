@@ -59,6 +59,7 @@ enum keys_action {
 	KEYS_ACTION_COMMAND,		/* open the command input line */
 	KEYS_ACTION_REDISPLAY,		/* resync + fully repaint the screen */
 	KEYS_ACTION_SHARE_MENU,		/* who is attached; pass the keyboard */
+	KEYS_ACTION_MOUSE_PASSTHRU,	/* forward all mouse events to the app */
 };
 
 /* state of the prefix key state machine */

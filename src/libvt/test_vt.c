@@ -959,10 +959,11 @@ test_osc_capped(void)
 	seq[2 + body] = '\007';
 	off = 2 + body + 1;
 
-	osc_big_len = 0;
+	/* The shared tokenizer drops an over-long OSC whole rather than
+	 * forwarding a truncated one, so the callback never fires. */
+	osc_big_len = 1;
 	vt_parse_feed(p, seq, off);
-	ASSERT(osc_big_len > 4096, "cap should be well above the old limit");
-	ASSERT(osc_big_len < body, "oversized OSC must be capped");
+	ASSERT(osc_big_len == 1, "oversized OSC must be dropped, not overrun");
 
 	free(seq);
 	vt_parse_free(p);
@@ -1751,6 +1752,44 @@ test_dump_altscreen(void)
 	PASS();
 }
 
+static void
+test_dump_bracketed_paste(void)
+{
+	struct vt_state *a, *b, *c;
+	struct vt_parse *p;
+
+	TEST("dump: bracketed-paste mode survives a replay");
+	a = vt_state_new(6, 20, 0);
+	b = vt_state_new(6, 20, 0);
+	c = vt_state_new(6, 20, 0);
+	ASSERT(a != NULL && b != NULL && c != NULL, "state new failed");
+
+	/* child turned bracketed paste on: a client's replay must carry it,
+	 * or a paste it forwards is stripped of its \033[200~/201~ markers. */
+	p = vt_parse_new(vt_ops_default(), a);
+	ASSERT(p != NULL, "parse new failed");
+	vt_parse_feed(p, "\033[?2004h", 8);
+	vt_parse_free(p);
+	ASSERT(a->modes & VT_MODE_BRACKETPASTE, "2004h did not set the mode");
+	ASSERT(dump_replay(a, b) == 0, "dump replay failed");
+	ASSERT(b->modes & VT_MODE_BRACKETPASTE, "replay lost bracketed paste");
+
+	/* and the off state replays as off, not left stale on */
+	p = vt_parse_new(vt_ops_default(), a);
+	ASSERT(p != NULL, "parse new failed");
+	vt_parse_feed(p, "\033[?2004l", 8);
+	vt_parse_free(p);
+	ASSERT(!(a->modes & VT_MODE_BRACKETPASTE), "2004l did not clear mode");
+	ASSERT(dump_replay(a, c) == 0, "dump replay failed");
+	ASSERT(!(c->modes & VT_MODE_BRACKETPASTE),
+	    "replay left bracketed paste stale on");
+
+	vt_state_free(a);
+	vt_state_free(b);
+	vt_state_free(c);
+	PASS();
+}
+
 /* ---- main ---- */
 
 int
@@ -1819,6 +1858,7 @@ main(void)
 	test_dump_roundtrip();
 	test_dump_cursor_state();
 	test_dump_altscreen();
+	test_dump_bracketed_paste();
 
 	printf("\n%d tests, %d failures\n", test_count, fail_count);
 	return fail_count ? 1 : 0;

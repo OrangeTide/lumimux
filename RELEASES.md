@@ -1,5 +1,42 @@
 # lumiMUX Release Notes
 
+## v26.11.2 -- 2026-12-26
+
+### Mouse drags and the wheel reach a focused app
+
+A focused application that asked for mouse tracking received plain
+clicks, but the client kept drags and the wheel for its own selection
+and scrollback, so those gestures never reached the application. That
+blocked running lumi inside lumi, where the inner session needs the raw
+gesture. Two controls now hand the mouse to the focused app, each in
+effect only when the app has asked for mouse tracking. Ctrl-A M toggles
+a sticky per-window pass-through, shown as [mouse-pass] in the status
+bar, which can be set at each layer to reach a session nested several
+deep. Holding Alt forwards a single event with the Alt bit removed, a
+transient override that is off by default and turned on with
+attach.mouse-passthru-alt.
+
+### Bracketed paste survives attaching and changing focus
+
+A client that attached to a window whose program had already turned on
+bracketed paste did not learn the mode was on, because the screen replay
+that rebuilds a window on attach left it out. The client then stripped
+the ESC[200~ and ESC[201~ markers from a paste the program had asked to
+receive bracketed, and the program ran each pasted line as it arrived.
+The replay now carries the bracketed-paste mode alongside the other
+input modes it already restored.
+
+A paste also arrives in three parts: a begin marker, the body, and an
+end marker. The client handled each against whichever window was focused
+at that instant, so changing focus in the middle could open the bracket
+on one window and close it on another, deliver the body to the newly
+focused window as keystrokes, or leave the first window waiting for an
+end marker that never came. The client now pins a paste to the window it
+began on and holds that target until the paste ends, so a focus change
+can no longer split it.
+
+---
+
 ## v26.11.1 -- 2026-11-28
 
 ### Attaching to an empty session no longer prints terminal replies

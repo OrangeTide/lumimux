@@ -542,6 +542,37 @@ test_split_mouse_at_esc_not_shredded(void)
 }
 
 static void
+test_sgr_mouse_decodes_modifiers(void)
+{
+	struct tkbd_seq seq;
+	int r;
+
+	TEST("SGR mouse decodes shift/alt/ctrl modifier bits");
+	/* Alt+left press: button 0 with the meta bit (8) set. */
+	memset(&seq, 0, sizeof(seq));
+	seq.ch = TKBD_CH_NONE;
+	r = tkbd_parse(&seq, "\x1b[<8;5;5M", 9);
+	ASSERT(r == 9, "full SGR report consumed");
+	ASSERT(seq.type == TKBD_MOUSE, "parsed as a mouse event");
+	ASSERT(seq.key == TKBD_MOUSE_LEFT, "button is left");
+	ASSERT((seq.mod & TKBD_MOD_ALT) != 0, "alt modifier set");
+	ASSERT((seq.mod & TKBD_MOD_SHIFT) == 0, "shift not set");
+	ASSERT((seq.mod & TKBD_MOD_CTRL) == 0, "ctrl not set");
+
+	/* Ctrl+Shift+left drag: button 0 + motion (32) + shift (4) +
+	 * ctrl (16) = 52. */
+	memset(&seq, 0, sizeof(seq));
+	seq.ch = TKBD_CH_NONE;
+	r = tkbd_parse(&seq, "\x1b[<52;5;5M", 10);
+	ASSERT(r == 10, "full SGR drag report consumed");
+	ASSERT((seq.mod & TKBD_MOD_MOTION) != 0, "motion set");
+	ASSERT((seq.mod & TKBD_MOD_SHIFT) != 0, "shift set");
+	ASSERT((seq.mod & TKBD_MOD_CTRL) != 0, "ctrl set");
+	ASSERT((seq.mod & TKBD_MOD_ALT) == 0, "alt not set");
+	PASS();
+}
+
+static void
 test_incomplete_csi_waits(void)
 {
 	struct tkbd_seq seq;
@@ -603,6 +634,7 @@ main(void)
 	test_report_then_mouse_not_merged();
 	test_report_then_prefix_survives();
 	test_sgr_mouse_still_parses();
+	test_sgr_mouse_decodes_modifiers();
 	test_split_mouse_at_esc_not_shredded();
 	test_incomplete_csi_waits();
 	test_lone_esc_is_esc_key();

@@ -1813,6 +1813,7 @@ P	Window color picker (turbo mode)
 G	Arrange windows in grid (turbo mode)
 S	Toggle scroll lock
 I	Toggle input lock
+M	Toggle mouse passthrough
 U	Session picker
 ]	Paste from internal clipboard
 y	Sync internal clipboard to system
@@ -1920,6 +1921,21 @@ can review it.
 Trailing blank lines are trimmed.
 Default: off; applications that toggle the alternate screen often can leave
 confusing partial history.
+.TP
+.B attach.mouse-passthru-alt
+When
+.BR true ", " yes ", or " 1 ,
+holding
+.B Alt
+while clicking or dragging forwards that one mouse event to the focused
+application instead of using it for selection. See the
+.B MOUSE
+section.
+Default: off, which keeps
+.B Alt
+available for selection; the sticky
+.B Ctrl\-A M
+toggle works regardless of this option.
 .TP
 .B attach.keep-open
 When
@@ -2309,6 +2325,7 @@ maximize	Maximize window
 toggle\-mode	Toggle between turbo and screen modes
 scroll\-lock	Toggle scroll lock
 input\-lock	Toggle input lock
+mouse\-passthru	Toggle mouse passthrough
 session\-list	Session picker
 paste	Paste from internal clipboard
 clipboard\-sync	Sync internal clipboard to system
@@ -2430,6 +2447,41 @@ Close window.
 .TP
 .B Click
 Focus window and deliver click to the application.
+.PP
+.B "Mouse passthrough"
+forwards mouse events straight to the focused application, bypassing
+selection, scrollback, and window management, so a drag reaches the
+application, for example when
+.B lumi
+is running inside
+.BR lumi .
+It takes effect only when the application has requested mouse tracking,
+so a report is never sent to one that did not ask for it. There are two
+ways to engage it:
+.TP
+.B Ctrl\-A M
+toggles passthrough for the focused window and leaves it on until toggled
+off. It is sticky, so it can be enabled at each layer to reach a
+.B lumi
+nested several deep. To toggle the inner session's passthrough, send its
+prefix through first with
+.B Ctrl\-A a
+and then
+.BR "Ctrl\-A M" .
+The window shows
+.B [mouse\-pass]
+in the status bar while passthrough is on.
+.TP
+.B Alt
+held while clicking or dragging forwards that one event, a transient
+override that needs no toggle. The
+.B Alt
+bit is stripped from the forwarded report, so the application sees a
+plain event. This override is off by default, so
+.B Alt
+stays available for selection; enable it with the
+.B attach.mouse\-passthru\-alt
+config option.
 .PP
 In all modes, mouse text selection copies to the internal clipboard.
 Double-click selects a word; triple-click selects a full line.

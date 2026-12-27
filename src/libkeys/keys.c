@@ -216,6 +216,9 @@ keys_default(struct keys *k)
 	lay->bindings['S'] = KEYS_ACTION_SCROLL_LOCK;
 	lay->bindings['I'] = KEYS_ACTION_INPUT_LOCK;
 
+	/* forward all mouse events to the focused app (e.g. nested lumi) */
+	lay->bindings['M'] = KEYS_ACTION_MOUSE_PASSTHRU;
+
 	/* session management */
 	lay->bindings['U'] = KEYS_ACTION_SESSION_LIST;
 
@@ -470,6 +473,7 @@ static const struct {
 	{ "maximize",		KEYS_ACTION_MAXIMIZE },
 	{ "scroll-lock",	KEYS_ACTION_SCROLL_LOCK },
 	{ "input-lock",		KEYS_ACTION_INPUT_LOCK },
+	{ "mouse-passthru",	KEYS_ACTION_MOUSE_PASSTHRU },
 	{ "session-list",	KEYS_ACTION_SESSION_LIST },
 	{ "paste",		KEYS_ACTION_PASTE },
 	{ "clipboard-sync",	KEYS_ACTION_CLIPBOARD_SYNC },
