@@ -4334,6 +4334,20 @@ cmdline_input(const struct tkbd_seq *seq)
 			cmd_len += (size_t)seq->len;
 			cmd_buf[cmd_len] = '\0';
 		}
+	} else if (seq->ch != TKBD_CH_NONE && seq->ch >= 0x20 &&
+	    seq->ch != 0x7F && !(seq->mod & (TKBD_MOD_CTRL | TKBD_MOD_ALT))) {
+		/* no raw text byte: the character arrived as a key+modifier
+		 * escape (kitty / modifyOtherKeys), which the outer terminal
+		 * keeps sending while it mirrors a window that enabled the
+		 * protocol.  Encode the codepoint and append it. */
+		unsigned char utf[UTF8_MAX];
+		int n = utf8_encode(utf, seq->ch);
+
+		if (n > 0 && cmd_len + (size_t)n < sizeof(cmd_buf)) {
+			memcpy(cmd_buf + cmd_len, utf, (size_t)n);
+			cmd_len += (size_t)n;
+			cmd_buf[cmd_len] = '\0';
+		}
 	} else {
 		return;	/* ignore other control keys */
 	}

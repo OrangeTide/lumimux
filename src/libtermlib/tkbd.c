@@ -456,6 +456,25 @@ static void map_csi_keycode(struct tkbd_seq *seq, int code)
 	}
 }
 
+// Fill seq->ch with the text a printable key produces, so consumers that
+// read seq->ch (the command line, pickers, local echo) see typed characters
+// from the kitty "CSI code;mods u" and modifyOtherKeys "CSI 27;mods;code ~"
+// forms, which otherwise carry no raw text byte in seq->data. Call it once
+// the key and modifiers are known. A Ctrl combo is left with ch unset so the
+// prefix machine still synthesizes its C0 byte from key+mod; this mirrors the
+// raw-byte path (parse_char_seq/parse_ctrl_seq).
+static void map_csi_char(struct tkbd_seq *seq)
+{
+	if (seq->mod & TKBD_MOD_CTRL)
+		return;
+	if (seq->key >= TKBD_KEY_A && seq->key <= TKBD_KEY_Z)
+		seq->ch = (seq->mod & TKBD_MOD_SHIFT) ?
+		    (uint32_t)seq->key :		// 'A'-'Z'
+		    (uint32_t)seq->key + 0x20;		// 'a'-'z'
+	else if (seq->key >= 0x20 && seq->key <= 0x7E)
+		seq->ch = seq->key;			// digit, punctuation, space
+}
+
 // Parse a special keyboard sequence and fill the zeroed seq structure.
 // No more than len bytes will be read from buf.
 //
@@ -554,6 +573,9 @@ static int parse_special_seq(struct tkbd_seq *seq, const char *buf, int len)
 		if (parms[1])
 			seq->mod = parms[1] - 1;
 
+		if (parms[0] == 27)
+			map_csi_char(seq);
+
 	} else if (seqtype == '[' && finalbyte >= 'A' && finalbyte <= 'Z') {
 		// ESC [ MOD KEY
 		// Ex: \E[3A = ALT+UP, \EOP = F1
@@ -613,6 +635,8 @@ static int parse_special_seq(struct tkbd_seq *seq, const char *buf, int len)
 
 		if (parms[1])
 			seq->mod = parms[1] - 1;
+
+		map_csi_char(seq);
 
 	} else {
 		// we dont have a mapping for this key but we know we received a

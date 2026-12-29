@@ -1,5 +1,21 @@
 # lumiMUX Release Notes
 
+## v26.11.3 -- 2026-12-29
+
+### Capital letters reach the Ctrl-A : command line
+
+A window whose program turned on the kitty keyboard protocol or xterm
+modifyOtherKeys had the client mirror that mode onto the outer terminal,
+and the mode stayed on while the Ctrl-A : command line was open. In those
+modes a shifted letter no longer arrives as a plain byte but as an escape
+sequence, so the command line dropped it and ":title BORIS" echoed none of
+the capitals. The input parser now fills in the character those sequences
+carry, honoring Shift, so the command line and the other overlays that read
+it see the letter that was typed. A Ctrl combination still resolves to its
+control key for the prefix bindings.
+
+---
+
 ## v26.11.2 -- 2026-12-26
 
 ### Mouse drags and the wheel reach a focused app

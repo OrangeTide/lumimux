@@ -588,6 +588,58 @@ test_incomplete_csi_waits(void)
 }
 
 static void
+test_kitty_text_char_sets_ch(void)
+{
+	struct tkbd_seq seq;
+	int r;
+
+	/* A window that enabled the kitty keyboard protocol leaves the outer
+	 * terminal reporting letters as "CSI code;mods u" instead of raw
+	 * bytes.  seq.ch must still carry the typed character, honoring shift,
+	 * so the command line and pickers echo it. */
+	TEST("kitty CSI 98u decodes to 'b'");
+	memset(&seq, 0, sizeof(seq));
+	seq.ch = TKBD_CH_NONE;
+	r = tkbd_parse(&seq, "\x1b[98u", 5);
+	ASSERT(r == 5, "sequence consumed");
+	ASSERT(seq.ch == 'b', "ch is lowercase b");
+	ASSERT((seq.mod & TKBD_MOD_SHIFT) == 0, "no shift");
+
+	TEST("kitty CSI 98;2u decodes to 'B'");
+	memset(&seq, 0, sizeof(seq));
+	seq.ch = TKBD_CH_NONE;
+	r = tkbd_parse(&seq, "\x1b[98;2u", 7);
+	ASSERT(r == 7, "sequence consumed");
+	ASSERT(seq.ch == 'B', "shift uppercases ch");
+	ASSERT((seq.mod & TKBD_MOD_SHIFT) != 0, "shift set");
+
+	TEST("kitty CSI 32u decodes to space");
+	memset(&seq, 0, sizeof(seq));
+	seq.ch = TKBD_CH_NONE;
+	r = tkbd_parse(&seq, "\x1b[32u", 5);
+	ASSERT(r == 5, "sequence consumed");
+	ASSERT(seq.ch == ' ', "ch is a space");
+
+	/* Ctrl combos stay a control key: ch must remain unset so the prefix
+	 * machine synthesizes the C0 byte from key+mod. */
+	TEST("kitty CSI 97;5u (Ctrl-A) leaves ch unset");
+	memset(&seq, 0, sizeof(seq));
+	seq.ch = TKBD_CH_NONE;
+	r = tkbd_parse(&seq, "\x1b[97;5u", 7);
+	ASSERT(r == 7, "sequence consumed");
+	ASSERT(seq.ch == TKBD_CH_NONE, "ctrl keeps ch unset");
+	ASSERT((seq.mod & TKBD_MOD_CTRL) != 0, "ctrl set");
+
+	TEST("modifyOtherKeys CSI 27;2;66~ decodes to 'B'");
+	memset(&seq, 0, sizeof(seq));
+	seq.ch = TKBD_CH_NONE;
+	r = tkbd_parse(&seq, "\x1b[27;2;66~", 10);
+	ASSERT(r == 10, "sequence consumed");
+	ASSERT(seq.ch == 'B', "shift uppercases ch");
+	PASS();
+}
+
+static void
 test_lone_esc_is_esc_key(void)
 {
 	struct tkbd_seq seq;
@@ -637,6 +689,7 @@ main(void)
 	test_sgr_mouse_decodes_modifiers();
 	test_split_mouse_at_esc_not_shredded();
 	test_incomplete_csi_waits();
+	test_kitty_text_char_sets_ch();
 	test_lone_esc_is_esc_key();
 
 	keys_free(keybinds);
